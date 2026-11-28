@@ -52,6 +52,13 @@ public sealed class TunarrClient(HttpClient http)
             $"channels/{Uri.EscapeDataString(channelId)}/programming?offset={offset}&limit={limit}", ct);
 
     /// <summary>
+    /// GET /channels/:id/programming, whole: every lineup item with its program's details. A couple of MB for a
+    /// channel with weeks of lineup. Null when there's no such channel.
+    /// </summary>
+    public Task<ChannelLineup?> GetWholeChannelLineupAsync(string channelId, CancellationToken ct = default) =>
+        GetOrNotFoundAsync<ChannelLineup>($"channels/{Uri.EscapeDataString(channelId)}/programming", ct);
+
+    /// <summary>
     /// GET /channels/:id/programming, whole: just the lineup items, as Tunarr's JSON. They're the same shape
     /// <see cref="ReplaceLineupAsync"/> sends back, so this is what a snapshot stores.
     /// </summary>

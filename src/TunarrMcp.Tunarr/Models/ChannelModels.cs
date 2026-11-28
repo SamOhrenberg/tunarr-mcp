@@ -114,8 +114,8 @@ public sealed record SlotDurationSpec(string Type, double? DurationMs, int? Prog
 public sealed record SlotTarget(string? Title, string? Name, int? Number);
 
 /// <summary>
-/// GET /channels/:id/programming?offset&amp;limit: a page of the lineup. Programs holds the details of the content
-/// items on the page, keyed by lineup item id; StartTimeOffsets are each item's start within the lineup, in ms.
+/// GET /channels/:id/programming: the lineup, or with offset&amp;limit a page of it. Programs holds the details of the
+/// content items returned, keyed by lineup item id; StartTimeOffsets are each item's start within the lineup, in ms.
 /// </summary>
 public sealed record ChannelLineup(
     string Name,

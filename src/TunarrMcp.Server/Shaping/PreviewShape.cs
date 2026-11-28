@@ -38,40 +38,22 @@ internal static class PreviewShape
         var upcoming = new List<PreviewItem>();
         double flexMs = 0, windowMs = 0;
 
-        if (items.Count > 0 && total > 0)
+        var start = DateTimeOffset.FromUnixTimeMilliseconds((long)preview.StartTime);
+        var now = clock.GetUtcNow();
+        var end = (now > start ? now : start) + window;
+        foreach (var (index, at) in LineupTimeline.AiringFrom(items, preview.StartTime, now))
         {
-            // Tunarr plays the lineup from the channel's start time, looping; find what's on now.
-            var start = DateTimeOffset.FromUnixTimeMilliseconds((long)preview.StartTime);
-            var now = clock.GetUtcNow();
-            var index = 0;
-            var at = start;
-            if (now > start)
-            {
-                var into = (now - start).TotalMilliseconds % total;
-                at = now.AddMilliseconds(-into);
-                while (into >= items[index].Duration)
-                {
-                    into -= items[index].Duration;
-                    at = at.AddMilliseconds(items[index].Duration);
-                    index++;
-                }
-            }
+            if (at >= end || upcoming.Count == MaxItems)
+                break;
 
-            var end = (now > start ? now : start) + window;
-            while (at < end && upcoming.Count < MaxItems)
-            {
-                var item = items[index];
-                var view = LineupShape.Item(item, index, 0, preview.Programs);
-                upcoming.Add(new PreviewItem(WholeSeconds(at).ToLocal(clock), view.Type, view.Title, view.Show, view.SeasonNumber, view.EpisodeNumber, view.Minutes));
+            var item = items[index];
+            var view = LineupShape.Item(item, index, 0, preview.Programs);
+            upcoming.Add(new PreviewItem(LineupTimeline.WholeSeconds(at).ToLocal(clock), view.Type, view.Title, view.Show, view.SeasonNumber, view.EpisodeNumber, view.Minutes));
 
-                var shown = Math.Min(item.Duration, (end - at).TotalMilliseconds);
-                windowMs += shown;
-                if (item.Type == "flex")
-                    flexMs += shown;
-
-                at = at.AddMilliseconds(item.Duration);
-                index = (index + 1) % items.Count;
-            }
+            var shown = Math.Min(item.Duration, (end - at).TotalMilliseconds);
+            windowMs += shown;
+            if (item.Type == "flex")
+                flexMs += shown;
         }
 
         return new SchedulePreviewView(
@@ -84,8 +66,4 @@ internal static class PreviewShape
             upcoming,
             "Nothing was saved. Shuffled slots pick differently each time the schedule is generated.");
     }
-
-    // Program lengths aren't whole seconds; sub-second start times are noise to a reader.
-    private static DateTimeOffset WholeSeconds(DateTimeOffset at) =>
-        new(at.Ticks - (at.Ticks % TimeSpan.TicksPerSecond), at.Offset);
 }
