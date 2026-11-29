@@ -333,13 +333,13 @@ public sealed class CustomShowWriteToolsTests(TestAppFactory factory) : IClassFi
     }
 
     [Fact]
-    public async Task Undo_takes_a_channel_or_a_custom_show_not_both()
+    public async Task Undo_takes_one_target_at_most()
     {
         await using var client = await ConnectAsync();
 
         var (isError, text) = await Undo(client, new() { ["channel"] = "2", ["customShow"] = "cs1" });
 
         Assert.True(isError);
-        Assert.Contains("not both", text, StringComparison.Ordinal);
+        Assert.Contains("Give one of channel, customShow or fillerList", text, StringComparison.Ordinal);
     }
 }

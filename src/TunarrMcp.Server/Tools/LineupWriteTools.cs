@@ -37,10 +37,11 @@ public sealed record RemoveFromChannelResult(
 
 /// <param name="Channel">The channel's number, when the change was to a channel.</param>
 /// <param name="CustomShowId">The custom show's id, when the change was to a custom show.</param>
-/// <param name="Name">The channel's or custom show's name.</param>
+/// <param name="Name">The channel's, custom show's or filler list's name.</param>
 /// <param name="Undone">The change that was reverted.</param>
-/// <param name="TotalItems">Items in the restored lineup or custom show; null when undo deleted the custom show.</param>
-/// <param name="MoreToUndo">Earlier changes on this channel or custom show that undo_last_change can still revert.</param>
+/// <param name="TotalItems">Items in the restored lineup, custom show or filler list; null when undo deleted it.</param>
+/// <param name="MoreToUndo">Earlier changes on this channel, custom show or filler list that undo_last_change can still revert.</param>
+/// <param name="FillerListId">The filler list's id, when the change was to a filler list.</param>
 public sealed record UndoResult(
     int? Channel,
     string? CustomShowId,
@@ -49,12 +50,13 @@ public sealed record UndoResult(
     DateTimeOffset MadeAt,
     int? TotalItems,
     int MoreToUndo,
-    string? Note = null);
+    string? Note = null,
+    string? FillerListId = null);
 
 /// <summary>
 /// Writes to a channel's lineup. Every write snapshots the lineup first and records it in the <see cref="ChangeLog"/>,
 /// which is what makes these non-destructive, and so available in Tools:Mode=write. undo_last_change also reverts
-/// the custom show tools' changes, which share the log.
+/// the custom show and filler list tools' changes, which share the log.
 /// </summary>
 [McpServerToolType]
 public sealed partial class LineupWriteTools(TunarrClient tunarr, ChangeLog changes, WritableChannels writable, TimeProvider clock)
@@ -300,32 +302,37 @@ public sealed partial class LineupWriteTools(TunarrClient tunarr, ChangeLog chan
     [McpServerTool(Name = "undo_last_change", Title = "Undo the last change", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("""
         Reverts the most recent change a tool made: to a channel (its lineup exactly as it was, and its schedule if the
-        change saved one), to a custom show (its name and programs; a custom show the tools created is deleted again),
-        or, with neither given, the latest change of either. Call again to step further back. Refuses if the channel or
-        custom show was edited some other way since, unless force is set, because those edits would be lost too.
+        change saved one), to a custom show or filler list (its name and programs; one the tools created is deleted
+        again), or, with none given, the latest change of any. Call again to step further back. Refuses if the thing
+        was edited some other way since, unless force is set, because those edits would be lost too.
         """)]
     public async Task<UndoResult> UndoLastChange(
         [Description("Channel number, name or id, to undo the latest change on that channel.")] string? channel = null,
         [Description("Custom show name or id, to undo the latest change to that custom show.")] string? customShow = null,
+        [Description("Filler list name or id, to undo the latest change to that filler list.")] string? fillerList = null,
         [Description("Undo even though it changed since, discarding those later edits.")] bool force = false,
         CancellationToken cancellationToken = default)
     {
-        if (channel is not null && customShow is not null)
-            throw new McpException("Give channel or customShow, not both.");
+        if (new[] { channel, customShow, fillerList }.Count(t => t is not null) > 1)
+            throw new McpException("Give one of channel, customShow or fillerList, not several.");
         var target = channel is null ? null : await ChannelLookup.FindAsync(tunarr, channel, cancellationToken).ConfigureAwait(false);
         var show = customShow is null ? null : await CustomShowTools.FindAsync(tunarr, customShow, cancellationToken).ConfigureAwait(false);
+        var filler = fillerList is null ? null : await FillerListTools.FindAsync(tunarr, fillerList, cancellationToken).ConfigureAwait(false);
 
         return await changes.RunExclusiveAsync(async () =>
         {
-            var change = await changes.LatestAsync(target?.Id ?? show?.Id, cancellationToken).ConfigureAwait(false)
+            var change = await changes.LatestAsync(target?.Id ?? show?.Id ?? filler?.Id, cancellationToken).ConfigureAwait(false)
                 ?? throw new McpException(
                     target is not null ? $"There is nothing to undo on channel {target.Number} {target.Name}."
                     : show is not null ? $"There is nothing to undo on custom show {show.Name}."
+                    : filler is not null ? $"There is nothing to undo on filler list {filler.Name}."
                     : "There is nothing to undo.");
 
-            return CustomShowChanges.IsCustomShowChange(change)
-                ? await UndoCustomShowChangeAsync(change, force, cancellationToken).ConfigureAwait(false)
-                : await UndoChannelChangeAsync(change, target, force, cancellationToken).ConfigureAwait(false);
+            if (CustomShowChanges.IsCustomShowChange(change))
+                return await UndoCustomShowChangeAsync(change, force, cancellationToken).ConfigureAwait(false);
+            if (FillerListChanges.IsFillerListChange(change))
+                return await UndoFillerListChangeAsync(change, force, cancellationToken).ConfigureAwait(false);
+            return await UndoChannelChangeAsync(change, target, force, cancellationToken).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -400,9 +407,57 @@ public sealed partial class LineupWriteTools(TunarrClient tunarr, ChangeLog chan
             "Restored its name and programs. Slot schedules that play it pick this up the next time their lineup is generated.", ct).ConfigureAwait(false);
     }
 
-    private async Task<UndoResult> DoneAsync(ChannelChange change, string name, int? totalItems, string note, CancellationToken ct) =>
-        new(null, change.ChannelId, name, change.Summary, change.MadeAt.ToLocal(clock), totalItems,
-            await changes.CountUndoableAsync(change.ChannelId, ct).ConfigureAwait(false), note);
+    private async Task<UndoResult> UndoFillerListChangeAsync(ChannelChange change, bool force, CancellationToken ct)
+    {
+        var id = change.ChannelId;
+        var current = await tunarr.GetFillerListAsync(id, ct).ConfigureAwait(false);
+        if (current is null)
+        {
+            // Deleted in Tunarr since: skipped, as for custom shows.
+            await changes.MarkUndoneAsync(change.Id, ct).ConfigureAwait(false);
+            if (change.Tool == FillerListChanges.CreateTool)
+                return await DoneAsync(change, change.ChannelName, null, "It had already been deleted in Tunarr.", ct).ConfigureAwait(false);
+            throw new McpException(
+                $"Filler list {change.ChannelName} has been deleted in Tunarr since, so \"{change.Summary}\" can't be undone. " +
+                "It's been taken off the undo list: call undo_last_change again for the change before it.");
+        }
+
+        var programs = await tunarr.GetFillerListProgramsAsync(id, ct).ConfigureAwait(false);
+        if (!force && FillerListChanges.Fingerprint(current.Name, programs) != change.AfterFingerprint)
+            throw ChangedSince($"Filler list {current.Name}", change);
+
+        if (change.Tool == FillerListChanges.CreateTool)
+        {
+            // As for custom shows, force can't override this: those channels would lose filler they rely on.
+            var users = await FillerListTools.UsedByAsync(tunarr, id, ct).ConfigureAwait(false);
+            if (users.Count > 0)
+            {
+                throw new McpException(
+                    $"Undoing \"{change.Summary}\" deletes the filler list, but {string.Join(", ", users)} play it. " +
+                    "Take it off those channels first (or undo the schedule changes).");
+            }
+
+            await tunarr.DeleteFillerListAsync(id, ct).ConfigureAwait(false);
+            await changes.MarkUndoneAsync(change.Id, ct).ConfigureAwait(false);
+            return await DoneAsync(change, current.Name, null, "Deleted the filler list.", ct).ConfigureAwait(false);
+        }
+
+        var state = JsonSerializer.Deserialize<FillerListState>(change.Before, JsonSerializerOptions.Web)!;
+        var restored = state.Programs
+            .Select(p => new ProgramRecord(p.Deserialize<ProgramDetails>(JsonSerializerOptions.Web)!, p))
+            .ToArray();
+        await tunarr.UpdateFillerListAsync(id, state.Name, restored, ct).ConfigureAwait(false);
+        await changes.MarkUndoneAsync(change.Id, ct).ConfigureAwait(false);
+        return await DoneAsync(change, state.Name, restored.Length,
+            "Restored its name and programs. Schedules that play it pick this up the next time their lineup is generated.", ct).ConfigureAwait(false);
+    }
+
+    private async Task<UndoResult> DoneAsync(ChannelChange change, string name, int? totalItems, string note, CancellationToken ct)
+    {
+        var isFiller = FillerListChanges.IsFillerListChange(change);
+        return new(null, isFiller ? null : change.ChannelId, name, change.Summary, change.MadeAt.ToLocal(clock), totalItems,
+            await changes.CountUndoableAsync(change.ChannelId, ct).ConfigureAwait(false), note, isFiller ? change.ChannelId : null);
+    }
 
     private McpException ChangedSince(string what, ChannelChange change) => new(
         $"{what} changed after \"{change.Summary}\" " +

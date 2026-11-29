@@ -14,14 +14,22 @@ internal static class ProgramLookup
     /// Looks every id up in Tunarr (for its real duration) and fails with all the problems at once. Returns one
     /// program per id given, in order, repeats included.
     /// </summary>
-    public static async Task<IReadOnlyList<ProgramDetails>> FindPlayableAsync(TunarrClient tunarr, IEnumerable<string> ids, CancellationToken ct)
+    public static Task<IReadOnlyList<ProgramDetails>> FindPlayableAsync(TunarrClient tunarr, IEnumerable<string> ids, CancellationToken ct) =>
+        FindAsync(ids, tunarr.GetProgramAsync, p => p, ct);
+
+    /// <summary><see cref="FindPlayableAsync"/>, with each program's whole record, as filler list writes need.</summary>
+    public static Task<IReadOnlyList<ProgramRecord>> FindPlayableRecordsAsync(TunarrClient tunarr, IEnumerable<string> ids, CancellationToken ct) =>
+        FindAsync(ids, tunarr.GetProgramRecordAsync, r => r.Details, ct);
+
+    private static async Task<IReadOnlyList<T>> FindAsync<T>(IEnumerable<string> ids, Func<string, CancellationToken, Task<T?>> get,
+        Func<T, ProgramDetails> details, CancellationToken ct) where T : class
     {
         var wanted = ids.ToArray();
         var unique = wanted.Distinct(StringComparer.Ordinal).ToArray();
-        var found = new Dictionary<string, ProgramDetails?>(StringComparer.Ordinal);
+        var found = new Dictionary<string, T?>(StringComparer.Ordinal);
         await Parallel.ForEachAsync(unique, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct }, async (id, token) =>
         {
-            var program = await tunarr.GetProgramAsync(id, token).ConfigureAwait(false);
+            var program = await get(id, token).ConfigureAwait(false);
             lock (found)
                 found[id] = program;
         }).ConfigureAwait(false);
@@ -30,7 +38,7 @@ internal static class ProgramLookup
         var unknown = unique.Where(id => found[id] is null).ToArray();
         if (unknown.Length > 0)
             problems.Add($"Not episodes or movies: {string.Join(", ", unknown)} (show and season ids don't work here; get_show lists a season's episode ids)");
-        var unplayable = unique.Select(id => found[id]).OfType<ProgramDetails>()
+        var unplayable = unique.Select(id => found[id]).OfType<T>().Select(details)
             .Where(p => !Playable.Contains(p.Type) || p.State is not (null or "ok") || p.Duration is not > 0).ToArray();
         if (unplayable.Length > 0)
             problems.Add("Can't be played (missing from the media server, or no runtime): " + string.Join(", ", unplayable.Select(p => $"{Describe(p)} [{p.Uuid}]")));

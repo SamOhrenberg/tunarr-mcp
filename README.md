@@ -15,10 +15,11 @@ behind its own OAuth 2.1 login.
 | --- | --- | --- |
 | `system_status` | read | Tunarr version, failing health checks, scheduled tasks, how far ahead the guide is built |
 | `list_channels` | read | Every channel's number, name and id, and whether it's programmed by hand or by a slot schedule |
-| `search_library` | read | Find shows, movies or episodes by title, genre or media source |
+| `search_library` | read | Find shows, movies, episodes or filler videos (bumpers, promos) by title, genre or media source |
 | `get_show` | read | A show's seasons, or one season's episodes with their ids, for picking specific episodes |
 | `list_collections` | read | Custom shows, filler lists and smart collections, with their ids |
 | `get_custom_show` | read | The programs in a custom show, in order |
+| `get_filler_list` | read | The programs in a filler list, and which channels play it |
 | `get_channel_schedule` | read | A channel's time-slot or random-slot schedule in plain terms |
 | `get_channel_lineup` | read | The programs a channel plays, in order, a page at a time |
 | `get_guide` | read | What's on, with clock times, for one channel or all of them; can search for a show ("when is Bluey on next?") and reaches days ahead |
@@ -28,12 +29,14 @@ behind its own OAuth 2.1 login.
 | `remove_from_channel` | write | Take every episode of a show, or every airing of an episode or movie, out of a channel's lineup |
 | `create_custom_show` | write | Make a custom show (an ordered list of episodes or movies a schedule slot can play) |
 | `update_custom_show` | write | Rename a custom show, add or remove programs, or reorder it |
-| `undo_last_change` | write | Put a channel or custom show back the way it was before the last change a tool made |
+| `create_filler_list` | write | Make a filler list (bumpers, promos or commercials a schedule plays between programs) |
+| `update_filler_list` | write | Rename a filler list, or add or remove programs |
+| `undo_last_change` | write | Put a channel, custom show or filler list back the way it was before the last change a tool made |
 
-Every write snapshots the channel or custom show first, so `undo_last_change` can restore it exactly: a channel's schedule
-and lineup, a custom show's name and programs (the last 20 changes of each). Undoing a custom show the tools created
-deletes it, unless a schedule plays it; there is no other delete. Undo refuses if the thing was edited some other way
-since, unless told to force it.
+Every write snapshots the channel, custom show or filler list first, so `undo_last_change` can restore it exactly: a
+channel's schedule and lineup, a custom show's or filler list's name and programs (the last 20 changes of each). Undoing
+a custom show or filler list the tools created deletes it, unless a channel plays it; there is no other delete. Undo
+refuses if the thing was edited some other way since, unless told to force it.
 
 ## How it works
 
@@ -81,7 +84,7 @@ variant for Docker secrets.
 | `Tunarr__BaseUrl` | `http://tunarr:8000/api/` | Tunarr's API |
 | `Tunarr__BasicAuthUser`, `Tunarr__BasicAuthPassword(File)` | unset | Only if Tunarr has basic auth turned on |
 | `Tools__Mode` | `read` | `read`, `write` or `all` |
-| `Tools__WritableChannels` | every channel | Comma-separated channel numbers or ids that write tools may change. Custom shows aren't covered: in write mode any of them can be edited |
+| `Tools__WritableChannels` | every channel | Comma-separated channel numbers or ids that write tools may change. Custom shows and filler lists aren't covered: in write mode any of them can be edited |
 | `Auth__Mode` | `Embedded` | `Embedded`, or `None` for LAN/local testing (also needs `Auth__AllowInsecureNone=true`) |
 | `Auth__AdminUser` | required | Admin username |
 | `Auth__AdminPasswordHash(File)`, `Auth__TotpSecret(File)` | required | Written by `setup` |

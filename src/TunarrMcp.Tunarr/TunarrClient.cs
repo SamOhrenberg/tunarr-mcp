@@ -42,6 +42,10 @@ public sealed class TunarrClient(HttpClient http)
     public async Task<IReadOnlyList<Channel>> GetChannelsAsync(CancellationToken ct = default) =>
         await GetAsync<List<Channel>>("channels", ct).ConfigureAwait(false);
 
+    /// <summary>GET /channels/:id: one channel, with the settings the list leaves out. Null when there's no such channel.</summary>
+    public Task<Channel?> GetChannelAsync(string channelId, CancellationToken ct = default) =>
+        GetOrNotFoundAsync<Channel>($"channels/{Uri.EscapeDataString(channelId)}", ct);
+
     /// <summary>GET /channels/:id/schedule. Null when the channel has no slot schedule.</summary>
     public Task<ChannelScheduleResponse?> GetChannelScheduleAsync(string channelId, CancellationToken ct = default) =>
         GetOptionalAsync<ChannelScheduleResponse>($"channels/{Uri.EscapeDataString(channelId)}/schedule", ct);
@@ -302,6 +306,94 @@ public sealed class TunarrClient(HttpClient http)
     /// <summary>GET /filler-lists</summary>
     public async Task<IReadOnlyList<FillerList>> GetFillerListsAsync(CancellationToken ct = default) =>
         await GetAsync<List<FillerList>>("filler-lists", ct).ConfigureAwait(false);
+
+    /// <summary>GET /filler-lists/:id. Null when there's no such filler list.</summary>
+    public Task<FillerList?> GetFillerListAsync(string fillerListId, CancellationToken ct = default) =>
+        GetOrNotFoundAsync<FillerList>($"filler-lists/{Uri.EscapeDataString(fillerListId)}", ct);
+
+    /// <summary>
+    /// GET /filler-lists/:id/programs: the programs in a filler list, each in full. A filler list holds a program
+    /// at most once, and its order doesn't matter: filler is picked at random.
+    /// </summary>
+    public async Task<IReadOnlyList<ProgramRecord>> GetFillerListProgramsAsync(string fillerListId, CancellationToken ct = default)
+    {
+        var path = $"filler-lists/{Uri.EscapeDataString(fillerListId)}/programs";
+        using var response = await http.GetAsync(new Uri(path, UriKind.Relative), ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, HttpMethod.Get, path, ct).ConfigureAwait(false);
+
+        var body = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        var items = JsonNode.Parse(body) as JsonArray
+            ?? throw new TunarrApiException(HttpMethod.Get, path, response.StatusCode, "The response isn't a list.");
+
+        return [.. items.OfType<JsonObject>().Select(item =>
+        {
+            var program = item["program"] as JsonObject
+                ?? throw new TunarrApiException(HttpMethod.Get, path, response.StatusCode, "A filler item has no program.");
+            item.Remove("program"); // detach, so the record can go into a request body
+            return Record(program);
+        })];
+    }
+
+    /// <summary>GET /programs/:id, whole, for a filler list write. Null for anything that isn't a playable program.</summary>
+    public async Task<ProgramRecord?> GetProgramRecordAsync(string programId, CancellationToken ct = default)
+    {
+        var path = $"programs/{Uri.EscapeDataString(programId)}";
+        using var response = await http.GetAsync(new Uri(path, UriKind.Relative), ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        await EnsureSuccessAsync(response, HttpMethod.Get, path, ct).ConfigureAwait(false);
+
+        var body = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        return body.Length == 0 || JsonNode.Parse(body) is not JsonObject program ? null : Record(program);
+    }
+
+    /// <summary>POST /filler-lists: a new filler list holding these programs. Returns its id.</summary>
+    public async Task<string> CreateFillerListAsync(string name, IReadOnlyList<ProgramRecord> programs, CancellationToken ct = default)
+    {
+        var created = await PostAsync<JsonObject, JsonObject>("filler-lists", new JsonObject
+        {
+            ["name"] = name,
+            ["programs"] = FillerPrograms(programs),
+        }, ct).ConfigureAwait(false);
+
+        return (string?)created["id"] ?? throw new TunarrApiException(HttpMethod.Post, "filler-lists", HttpStatusCode.Created, "No id in the response.");
+    }
+
+    /// <summary>
+    /// PUT /filler-lists/:id: renames it and replaces its programs. The stream selection profile is left out, which
+    /// keeps it as it is.
+    /// </summary>
+    public async Task UpdateFillerListAsync(string fillerListId, string name, IReadOnlyList<ProgramRecord> programs, CancellationToken ct = default)
+    {
+        var path = $"filler-lists/{Uri.EscapeDataString(fillerListId)}";
+        using var content = JsonContent.Create(new JsonObject { ["name"] = name, ["programs"] = FillerPrograms(programs) }, options: JsonWrite);
+        using var response = await http.PutAsync(new Uri(path, UriKind.Relative), content, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, HttpMethod.Put, path, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>DELETE /filler-lists/:id. Tunarr also takes it off any channel that had it as channel filler. False when it was already gone.</summary>
+    public async Task<bool> DeleteFillerListAsync(string fillerListId, CancellationToken ct = default)
+    {
+        var path = $"filler-lists/{Uri.EscapeDataString(fillerListId)}";
+        using var response = await http.DeleteAsync(new Uri(path, UriKind.Relative), ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return false;
+        await EnsureSuccessAsync(response, HttpMethod.Delete, path, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    // Unlike custom shows, Tunarr wants each filler program's whole record alongside its id.
+    private static JsonArray FillerPrograms(IReadOnlyList<ProgramRecord> programs) =>
+        new(programs.Select(p => (JsonNode)new JsonObject
+        {
+            ["type"] = "content",
+            ["id"] = p.Details.Uuid,
+            ["duration"] = p.Details.Duration ?? 0,
+            ["program"] = p.Json.DeepClone(),
+        }).ToArray());
+
+    private static ProgramRecord Record(JsonObject program) =>
+        new(program.Deserialize<ProgramDetails>(Json) ?? throw new JsonException("Empty program record."), program);
 
     /// <summary>GET /smart_collections</summary>
     public async Task<IReadOnlyList<SmartCollection>> GetSmartCollectionsAsync(CancellationToken ct = default) =>

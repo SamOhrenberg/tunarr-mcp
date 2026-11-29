@@ -17,8 +17,8 @@ public sealed class ChangeDbContext(DbContextOptions<ChangeDbContext> options) :
 }
 
 /// <summary>
-/// One write a tool made to a channel, with the channel as it was before; or to a custom show (see
-/// <see cref="CustomShowChanges"/>).
+/// One write a tool made to a channel, with the channel as it was before; or to a custom show or filler list (see
+/// <see cref="CustomShowChanges"/> and <see cref="FillerListChanges"/>).
 /// </summary>
 public sealed class ChannelChange
 {

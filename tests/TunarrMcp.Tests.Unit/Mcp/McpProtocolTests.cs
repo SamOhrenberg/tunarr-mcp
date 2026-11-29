@@ -170,6 +170,40 @@ public sealed class McpProtocolTests(TestAppFactory factory) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task Get_filler_list_lists_its_programs_by_title_and_the_channels_that_play_it()
+    {
+        Stub("filler-lists", """[{"id":"f1","name":"Toddler List","contentCount":2},{"id":"f2","name":"Toonami Filler","contentCount":0}]""");
+        Stub("filler-lists/f1/programs", """
+            [{"type":"content","duration":15148,"id":"p2",
+              "program":{"uuid":"p2","type":"other_video","title":"Toy Story Promo","duration":15148,"state":"ok"}},
+             {"type":"content","duration":30000,"id":"p1",
+              "program":{"uuid":"p1","type":"other_video","title":"Ed, Edd n Eddy Bumper","duration":30000,"state":"ok"}}]
+            """);
+        Stub("channels", TwoChannels);
+        Stub("channels/c3/schedule", """
+            {"schedule":{"type":"random","slots":[{"type":"show","showId":"s1",
+              "filler":[{"types":["post"],"fillerListId":"f1"}]}]}}
+            """);
+        Stub("channels/c5/schedule", """{"schedule":{"type":"random","slots":[{"type":"filler","fillerListId":"f2"}]}}""");
+        Stub("channels/c3", """{"id":"c3","number":3,"name":"Animation Station","duration":0,"programCount":2,"startTime":0,"stealth":false,"fillerCollections":[]}""");
+        Stub("channels/c5", """
+            {"id":"c5","number":5,"name":"Sam-O-Rama","duration":0,"programCount":1,"startTime":0,"stealth":false,
+             "fillerCollections":[{"id":"f1","weight":100,"cooldownSeconds":0}]}
+            """);
+        await using var client = await ConnectAsync();
+
+        var result = await client.CallToolAsync("get_filler_list", new Dictionary<string, object?> { ["fillerList"] = "toddler list" }, cancellationToken: Ct);
+
+        Assert.NotEqual(true, result.IsError);
+        using var json = JsonDocument.Parse(ToolText(result));
+        Assert.Equal("f1", json.RootElement.GetProperty("id").GetString());
+        Assert.Equal(["p1", "p2"], json.RootElement.GetProperty("programs").EnumerateArray().Select(p => p.GetProperty("id").GetString()));
+        Assert.Equal(30, json.RootElement.GetProperty("programs")[0].GetProperty("seconds").GetDouble());
+        Assert.Equal(["3 Animation Station (schedule)", "5 Sam-O-Rama (channel filler)"],
+            json.RootElement.GetProperty("usedBy").EnumerateArray().Select(u => u.GetString()));
+    }
+
+    [Fact]
     public async Task Get_show_lists_the_episodes_of_a_season()
     {
         Stub("media-sources", MediaSources);

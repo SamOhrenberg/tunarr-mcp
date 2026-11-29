@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Nodes;
 
 namespace TunarrMcp.Tunarr.Models;
 
@@ -23,6 +24,12 @@ public sealed record CustomShowEntry(string Id, double Duration);
 
 /// <summary>One entry of GET /filler-lists: short videos (bumpers, commercials) that fill gaps between programs.</summary>
 public sealed record FillerList(string Id, string Name, int ContentCount);
+
+/// <summary>
+/// A program in Tunarr's full form, as GET /programs/:id and GET /filler-lists/:id/programs give it: Details for
+/// reading, and Json, the record exactly as Tunarr sent it. Filler list writes need each program's whole record.
+/// </summary>
+public sealed record ProgramRecord(ProgramDetails Details, JsonObject Json);
 
 /// <summary>One entry of GET /smart_collections: a saved library search. FilterString is the search in Tunarr's query syntax.</summary>
 [SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Tunarr's name for it.")]

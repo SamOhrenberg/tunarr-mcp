@@ -12,14 +12,15 @@ public sealed class LibraryTools(TunarrClient tunarr)
 {
     [McpServerTool(Name = "search_library", Title = "Search the library", ReadOnly = true, Idempotent = true, OpenWorld = false)]
     [Description("""
-        Find shows, movies or episodes in the media libraries Tunarr knows about, by title words, genre or both.
+        Find shows, movies, episodes or other videos (bumpers, promos, commercials: what filler lists hold) in the
+        media libraries Tunarr knows about, by title words, genre or both.
         Returns ids for get_show and the channel tools, 20 per page. The same title can appear once per media server
         (source); stick to one source per channel unless asked otherwise. Episode searches match episode titles only:
         to pick episodes of a known show, use get_show with a season instead.
         """)]
     public async Task<LibrarySearchResults> SearchLibrary(
         [Description("Words from the title. Leave out to browse by type and genre.")] string? query = null,
-        [Description("show, movie, episode, or show_or_movie.")] string type = "show_or_movie",
+        [Description("show, movie, episode, show_or_movie, other_video or music_video.")] string type = "show_or_movie",
         [Description("Exact genre name, e.g. Animation, Comedy, Family.")] string? genre = null,
         [Description("Media server name or id, to search only one source.")] string? source = null,
         [Description("1-based page number.")] int page = 1,
@@ -27,9 +28,9 @@ public sealed class LibraryTools(TunarrClient tunarr)
     {
         string[] types = type switch
         {
-            "show" or "movie" or "episode" => [type],
+            "show" or "movie" or "episode" or "other_video" or "music_video" => [type],
             "show_or_movie" => ["show", "movie"],
-            _ => throw new McpException($"Unknown type '{type}'. Use show, movie, episode or show_or_movie."),
+            _ => throw new McpException($"Unknown type '{type}'. Use show, movie, episode, show_or_movie, other_video or music_video."),
         };
         if (page < 1)
             throw new McpException("page starts at 1.");
@@ -78,7 +79,7 @@ public sealed class LibraryTools(TunarrClient tunarr)
     [Description("""
         Tunarr's collections, with ids for schedule slots: custom shows (hand-picked, ordered lists of programs; the
         way to put movies in a slot), filler lists (bumpers and commercials played between programs or in gaps) and
-        smart collections (saved library searches). get_custom_show lists what a custom show holds.
+        smart collections (saved library searches). get_custom_show and get_filler_list list what they hold.
         """)]
     public async Task<CollectionList> ListCollections(CancellationToken cancellationToken)
     {

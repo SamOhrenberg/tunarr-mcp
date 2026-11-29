@@ -12,9 +12,19 @@ public sealed record Channel(
     int ProgramCount,
     long StartTime,
     bool Stealth,
-    ChannelOnDemand? OnDemand);
+    ChannelOnDemand? OnDemand)
+{
+    /// <summary>
+    /// The channel's own filler, played in its flex time whatever programs it: only GET /channels/:id has it, not
+    /// the channel list.
+    /// </summary>
+    public IReadOnlyList<ChannelFiller>? FillerCollections { get; init; }
+}
 
 public sealed record ChannelOnDemand(bool Enabled);
+
+/// <summary>A filler list set on a channel. Weight is its share against the channel's other filler lists.</summary>
+public sealed record ChannelFiller(string Id, int Weight, int CooldownSeconds);
 
 /// <summary>
 /// GET /channels/:id/schedule. Tunarr answers 200 with an empty body for a channel without a slot schedule
