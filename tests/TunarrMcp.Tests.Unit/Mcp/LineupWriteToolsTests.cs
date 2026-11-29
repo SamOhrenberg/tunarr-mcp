@@ -219,6 +219,117 @@ public sealed class LineupWriteToolsTests(TestAppFactory factory) : IClassFixtur
         Assert.NotEqual(true, (await Add(client, "e1")).IsError);
     }
 
+    /// <summary>
+    /// A lineup with program details: Frozen II twice, two Bluey episodes around 10 minutes of flex, two hours of
+    /// flex, a PAW Patrol episode, and one episode each of the two DuckTales.
+    /// </summary>
+    private const string MixedLineup = """
+        {"name":"MCP Sandbox","number":99,"totalPrograms":9,
+         "lineup":[{"type":"content","id":"m1","duration":6180000},{"type":"content","id":"e1","duration":438016},
+                   {"type":"flex","duration":600000},{"type":"content","id":"e2","duration":438016},
+                   {"type":"content","id":"m1","duration":6180000},{"type":"flex","duration":7200000},{"type":"content","id":"p1","duration":1320000},
+                   {"type":"content","id":"d1","duration":1320000},{"type":"content","id":"d2","duration":1320000}],
+         "programs":{
+           "m1":{"program":{"uuid":"m1","type":"movie","title":"Frozen II","year":2019,"state":"ok"}},
+           "e1":{"program":{"uuid":"e1","type":"episode","title":"Magic Xylophone","episodeNumber":1,"state":"ok","show":{"uuid":"s1","title":"Bluey (2018)"},"season":{"index":1}}},
+           "e2":{"program":{"uuid":"e2","type":"episode","title":"Hospital","episodeNumber":2,"state":"ok","show":{"uuid":"s1","title":"Bluey (2018)"},"season":{"index":1}}},
+           "p1":{"program":{"uuid":"p1","type":"episode","title":"Pups Save a Train","episodeNumber":1,"state":"ok","show":{"uuid":"s2","title":"PAW Patrol (2013)"},"season":{"index":1}}},
+           "d1":{"program":{"uuid":"d1","type":"episode","title":"Treasure of the Golden Suns","episodeNumber":1,"state":"ok","show":{"uuid":"s3","title":"DuckTales (1987)"},"season":{"index":1}}},
+           "d2":{"program":{"uuid":"d2","type":"episode","title":"Woo-oo!","episodeNumber":1,"state":"ok","show":{"uuid":"s4","title":"DuckTales (2017)"},"season":{"index":1}}}}}
+        """;
+
+    private void StubMixedLineup(string? schedule = null)
+    {
+        Get("channels", $$"""[{"id":"{{ChannelId}}","number":99,"name":"MCP Sandbox","duration":0,"programCount":8,"startTime":0,"stealth":false}]""");
+        _tunarr.Given(Request.Create().WithPath($"/api/channels/{ChannelId}/schedule").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody(schedule ?? ""));
+        _tunarr.Given(Request.Create().WithPath(LineupPath).UsingGet()).InScenario(Scenario)
+            .RespondWith(Response.Create().WithBody(MixedLineup));
+        // Removal sends back the kept items; undo sends the whole snapshot, Bluey included.
+        _tunarr.Given(Request.Create().WithPath(LineupPath).UsingPost().WithBody(b => !b!.Contains("\"e1\"", StringComparison.Ordinal)))
+            .InScenario(Scenario).WillSetStateTo("removed")
+            .RespondWith(Response.Create().WithBody(Lineup(("x", 600_000), ("p1", 1_320_000), ("d1", 1_320_000), ("d2", 1_320_000))));
+        _tunarr.Given(Request.Create().WithPath(LineupPath).UsingGet()).InScenario(Scenario).WhenStateIs("removed")
+            .RespondWith(Response.Create().WithBody(Lineup(("x", 600_000), ("p1", 1_320_000), ("d1", 1_320_000), ("d2", 1_320_000))));
+        _tunarr.Given(Request.Create().WithPath(LineupPath).UsingPost().WithBody(b => b!.Contains("\"e1\"", StringComparison.Ordinal)))
+            .InScenario(Scenario).WillSetStateTo("restored")
+            .RespondWith(Response.Create().WithBody(MixedLineup));
+    }
+
+    private static Task<CallToolResult> Remove(McpClient client, string[]? shows = null, string[]? programIds = null, bool? allow = null)
+    {
+        var args = new Dictionary<string, object?> { ["channel"] = "99", ["shows"] = shows, ["programIds"] = programIds };
+        if (allow is not null)
+            args["allowOnScheduledChannel"] = allow;
+        return client.CallToolAsync("remove_from_channel", args, cancellationToken: Ct).AsTask();
+    }
+
+    [Fact]
+    public async Task Remove_takes_out_every_episode_of_a_show_and_every_airing_of_a_program()
+    {
+        StubMixedLineup();
+        await using var client = await ConnectAsync();
+
+        var result = await Remove(client, shows: ["bluey"], programIds: ["m1"]);
+
+        Assert.NotEqual(true, result.IsError);
+        using (var json = JsonDocument.Parse(Text(result)))
+        {
+            Assert.Equal(["Bluey (2018): 2 episodes", "Frozen II (2019) (2 airings)"],
+                json.RootElement.GetProperty("removed").EnumerateArray().Select(e => e.GetString()));
+            Assert.Equal(4, json.RootElement.GetProperty("removedItems").GetInt32());
+            Assert.Equal(220.6, json.RootElement.GetProperty("removedMinutes").GetDouble());
+            Assert.Equal(1, json.RootElement.GetProperty("droppedPadding").GetInt32());
+        }
+
+        var post = Assert.Single(Posts());
+        Assert.False(post.GetProperty("append").GetBoolean());
+        Assert.Equal(["flex", "content", "content", "content"], post.GetProperty("lineup").EnumerateArray().Select(i => i.GetProperty("type").GetString()));
+        Assert.Equal(7200000, post.GetProperty("lineup")[0].GetProperty("duration").GetDouble()); // sent back as read; the 10 minutes went with Bluey
+
+        var undo = await client.CallToolAsync("undo_last_change", cancellationToken: Ct);
+        Assert.NotEqual(true, undo.IsError);
+        Assert.Equal(9, Posts()[1].GetProperty("lineup").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Remove_by_show_id_and_full_title_and_fails_on_unknown_or_ambiguous_ones_without_writing()
+    {
+        StubMixedLineup();
+        await using var client = await ConnectAsync();
+
+        var refused = await Remove(client, shows: ["ducktales", "Paw Patrol (2013)", "Bluey!", "Peppa Pig"], programIds: ["m9"]);
+
+        Assert.True(refused.IsError);
+        var text = Text(refused);
+        Assert.Contains("'ducktales' could mean DuckTales (1987) or DuckTales (2017)", text, StringComparison.Ordinal);
+        Assert.Contains("No show 'Peppa Pig' in the lineup (its shows: Bluey (2018), DuckTales (1987), DuckTales (2017), PAW Patrol (2013))", text, StringComparison.Ordinal);
+        Assert.Contains("Not in the lineup: m9", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bluey!", text, StringComparison.Ordinal);
+        Assert.Empty(Posts());
+
+        var byId = await Remove(client, shows: ["s3", "DuckTales (2017)"]);
+        Assert.NotEqual(true, byId.IsError);
+        Assert.Contains("DuckTales (1987): 1 episode", Text(byId), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Remove_wont_empty_the_channel_or_touch_a_scheduled_one_unasked()
+    {
+        StubMixedLineup(schedule: """{"schedule":{"type":"time","slots":[]}}""");
+        await using var client = await ConnectAsync();
+
+        var scheduled = await Remove(client, shows: ["bluey"]);
+        var everything = await Remove(client, shows: ["bluey", "paw patrol", "s3", "s4"], programIds: ["m1"], allow: true);
+        var nothing = await Remove(client);
+
+        Assert.Contains("time slots, so the next schedule save would put these programs back", Text(scheduled), StringComparison.Ordinal);
+        Assert.Contains("nothing to play", Text(everything), StringComparison.Ordinal);
+        Assert.Contains("Give shows or programIds", Text(nothing), StringComparison.Ordinal);
+        Assert.All([scheduled, everything, nothing], r => Assert.True(r.IsError));
+        Assert.Empty(Posts());
+    }
+
     [Fact]
     public async Task Write_tools_are_hidden_in_read_mode()
     {

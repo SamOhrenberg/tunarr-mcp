@@ -76,6 +76,25 @@ public sealed class TunarrClient(HttpClient http)
     }
 
     /// <summary>
+    /// GET /channels/:id/programming, whole, read once two ways: the lineup with its programs' details, and its
+    /// items as Tunarr's JSON, for a snapshot and to send back edited with <see cref="ReplaceLineupAsync"/>.
+    /// ItemsJson's array lines up with Lineup.Lineup, item for item.
+    /// </summary>
+    public async Task<(ChannelLineup Lineup, string ItemsJson)> GetLineupWithItemsJsonAsync(string channelId, CancellationToken ct = default)
+    {
+        var path = $"channels/{Uri.EscapeDataString(channelId)}/programming";
+        using var response = await http.GetAsync(new Uri(path, UriKind.Relative), ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, HttpMethod.Get, path, ct).ConfigureAwait(false);
+
+        var body = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        using var json = JsonDocument.Parse(body);
+        if (!json.RootElement.TryGetProperty("lineup", out var items) || items.ValueKind != JsonValueKind.Array)
+            throw new TunarrApiException(HttpMethod.Get, path, response.StatusCode, "The response has no lineup.");
+
+        return (json.RootElement.Deserialize<ChannelLineup>(Json)!, items.GetRawText());
+    }
+
+    /// <summary>
     /// POST /channels/:id/programming, manual, append: adds programs at the end of the lineup, like "Add media" in
     /// Tunarr's UI. The programs need their real durations (from <see cref="GetProgramAsync"/>).
     /// </summary>

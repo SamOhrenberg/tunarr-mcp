@@ -25,6 +25,7 @@ behind its own OAuth 2.1 login.
 | `preview_schedule` | read | What a time-slot or random-slot schedule would air from now on, without saving it |
 | `set_channel_schedule` | write | Save a time-slot or random-slot schedule; Tunarr regenerates the lineup from it |
 | `add_to_channel` | write | Append specific episodes or movies to a channel's lineup |
+| `remove_from_channel` | write | Take every episode of a show, or every airing of an episode or movie, out of a channel's lineup |
 | `create_custom_show` | write | Make a custom show (an ordered list of episodes or movies a schedule slot can play) |
 | `update_custom_show` | write | Rename a custom show, add or remove programs, or reorder it |
 | `undo_last_change` | write | Put a channel or custom show back the way it was before the last change a tool made |

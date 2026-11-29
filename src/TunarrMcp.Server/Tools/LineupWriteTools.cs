@@ -21,6 +21,20 @@ public sealed record AddToChannelResult(
     int TotalItems,
     string Note);
 
+/// <param name="Removed">What was taken out: episodes per show, airings per program.</param>
+/// <param name="RemovedItems">Programs taken out of the lineup, counting each airing.</param>
+/// <param name="DroppedPadding">Short flex gaps (under 30 minutes) straight after removed programs, taken out with them.</param>
+/// <param name="TotalItems">Items in the lineup now.</param>
+public sealed record RemoveFromChannelResult(
+    int Channel,
+    string Name,
+    IReadOnlyList<string> Removed,
+    int RemovedItems,
+    double RemovedMinutes,
+    int? DroppedPadding,
+    int TotalItems,
+    string Note);
+
 /// <param name="Channel">The channel's number, when the change was to a channel.</param>
 /// <param name="CustomShowId">The custom show's id, when the change was to a custom show.</param>
 /// <param name="Name">The channel's or custom show's name.</param>
@@ -43,9 +57,12 @@ public sealed record UndoResult(
 /// the custom show tools' changes, which share the log.
 /// </summary>
 [McpServerToolType]
-public sealed class LineupWriteTools(TunarrClient tunarr, ChangeLog changes, WritableChannels writable, TimeProvider clock)
+public sealed partial class LineupWriteTools(TunarrClient tunarr, ChangeLog changes, WritableChannels writable, TimeProvider clock)
 {
     private const int MaxPrograms = 200;
+
+    /// <summary>Flex shorter than this after a removed program is its padding, and goes with it.</summary>
+    private const double MaxPaddingMs = 30 * TimeSpan.MillisecondsPerMinute;
 
     [McpServerTool(Name = "add_to_channel", Title = "Add programs to a channel", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("""
@@ -105,6 +122,180 @@ public sealed class LineupWriteTools(TunarrClient tunarr, ChangeLog changes, Wri
                     : "Appended at the end of the hand-edited lineup; saving the schedule will regenerate the lineup without them. undo_last_change reverts it.");
         }, cancellationToken).ConfigureAwait(false);
     }
+
+    [McpServerTool(Name = "remove_from_channel", Title = "Remove programs from a channel", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("""
+        Takes programs out of a channel's lineup: every episode of the given shows, and every airing of the given
+        episodes or movies. Name shows as get_channel_lineup shows them (the year can be left off) or by show id. For
+        particular episodes ("Bluey S2E5"), get_show lists each season's episode ids; get_channel_lineup lists the
+        ids of everything on the channel. Everything else keeps its order, except that a short flex gap (under 30
+        minutes) straight after a removed program, its padding, goes with it. The lineup is snapshotted first:
+        undo_last_change reverts this.
+        """)]
+    public async Task<RemoveFromChannelResult> RemoveFromChannel(
+        [Description("Channel number, name or id.")] string channel,
+        [Description("Show names or ids; every episode of each is taken out.")] string[]? shows = null,
+        [Description("Episode or movie ids; every airing of each is taken out.")] string[]? programIds = null,
+        [Description("""
+            Needed for a channel programmed by a time-slot or random-slot schedule. Tunarr keeps the schedule, but
+            the lineup becomes hand-edited, and the next time the schedule is saved the lineup is regenerated with
+            these programs back in.
+            """)] bool allowOnScheduledChannel = false,
+        CancellationToken cancellationToken = default)
+    {
+        shows = shows is { Length: > 0 } ? shows : null;
+        programIds = programIds is { Length: > 0 } ? programIds : null;
+        if (shows is null && programIds is null)
+            throw new McpException("Give shows or programIds to take out.");
+
+        var target = await ChannelLookup.FindAsync(tunarr, channel, cancellationToken).ConfigureAwait(false);
+        writable.EnsureWritable(target);
+
+        var schedule = await tunarr.GetChannelScheduleAsync(target.Id, cancellationToken).ConfigureAwait(false);
+        if (schedule?.Schedule is { } slots && !allowOnScheduledChannel)
+        {
+            throw new McpException(
+                $"Channel {target.Number} {target.Name} is programmed by {(slots.Type == "time" ? "time" : "random")} slots, " +
+                "so the next schedule save would put these programs back. To keep a show off the channel, change the " +
+                "schedule (get_channel_schedule, then set_channel_schedule). To take them out of the current lineup " +
+                "anyway, call again with allowOnScheduledChannel: true.");
+        }
+
+        return await changes.RunExclusiveAsync(async () =>
+        {
+            var (lineup, before) = await tunarr.GetLineupWithItemsJsonAsync(target.Id, cancellationToken).ConfigureAwait(false);
+            var items = lineup.Lineup;
+            var details = items.Select(i => i.Id is not null && lineup.Programs?.TryGetValue(i.Id, out var e) == true ? e.Program : null).ToArray();
+
+            var problems = new List<string>();
+            var removed = new List<string>();
+            var gone = new bool[items.Count];
+
+            var showsInLineup = details.OfType<ProgramDetails>().Where(p => p.Type == "episode" && p.Show?.Title is not null)
+                .Select(p => p.Show!).DistinctBy(s => (s.Uuid, s.Title)).ToArray();
+            foreach (var show in shows ?? [])
+            {
+                if (MatchShow(show, showsInLineup, problems) is not { } match)
+                    continue;
+                var airings = 0;
+                var episodes = new HashSet<string>(StringComparer.Ordinal);
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (details[i] is { Type: "episode", Show: { } s } && match(s))
+                    {
+                        airings += gone[i] ? 0 : 1;
+                        episodes.Add(items[i].Id!);
+                        gone[i] = true;
+                    }
+                }
+
+                var title = showsInLineup.First(match).Title;
+                var episodeCount = episodes.Count == 1 ? "1 episode" : $"{episodes.Count} episodes";
+                removed.Add(airings == episodes.Count ? $"{title}: {episodeCount}" : $"{title}: {airings} airings of {episodeCount}");
+            }
+
+            var notInLineup = new List<string>();
+            foreach (var id in (programIds ?? []).Distinct(StringComparer.Ordinal))
+            {
+                var at = Enumerable.Range(0, items.Count).Where(i => items[i].Id == id).ToArray();
+                if (at.Length == 0)
+                {
+                    notInLineup.Add(id);
+                    continue;
+                }
+
+                foreach (var i in at)
+                    gone[i] = true;
+                var what = details[at[0]] is { } p ? ProgramLookup.Describe(p) : id;
+                removed.Add(at.Length == 1 ? what : $"{what} ({at.Length} airings)");
+            }
+
+            if (notInLineup.Count > 0)
+                problems.Add($"Not in the lineup: {string.Join(", ", notInLineup)} (get_channel_lineup lists its program ids)");
+            if (problems.Count > 0)
+                throw new McpException(string.Join(". ", problems) + ". Nothing was changed.");
+            var removedItems = gone.Count(g => g);
+            var minutes = Math.Round(Enumerable.Range(0, items.Count).Where(i => gone[i]).Sum(i => items[i].Duration) / TimeSpan.MillisecondsPerMinute, 1);
+
+            // Slot schedules pad each program with flex up to the next start time. Without its program that padding
+            // is only more time off the air, so a short flex gap straight after a removed program goes with it.
+            var padding = 0;
+            for (var i = 1; i < items.Count; i++)
+            {
+                if (items[i].Type == "flex" && items[i].Duration < MaxPaddingMs && gone[i - 1] && items[i - 1].Type != "flex")
+                {
+                    gone[i] = true;
+                    padding++;
+                }
+            }
+
+            if (Enumerable.Range(0, items.Count).All(i => gone[i] || items[i].Type == "flex"))
+                throw new McpException($"That would leave channel {target.Number} {target.Name} with nothing to play. Nothing was changed.");
+
+            var raw = JsonNode.Parse(before)!.AsArray();
+            if (raw.Count != items.Count)
+                throw new McpException("Tunarr's lineup changed shape while it was being read. Nothing was changed; try again.");
+            var kept = new JsonArray(raw.Where((_, i) => !gone[i]).Select(n => n!.DeepClone()).ToArray());
+            var saved = await tunarr.ReplaceLineupAsync(target.Id, kept.ToJsonString(), cancellationToken).ConfigureAwait(false);
+
+            await changes.RecordAsync(new ChannelChange
+            {
+                ChannelId = target.Id,
+                ChannelNumber = target.Number,
+                ChannelName = target.Name,
+                Tool = "remove_from_channel",
+                Summary = $"Removed {string.Join("; ", removed)}",
+                Before = JsonSerializer.Serialize(new ChannelState(JsonSerializer.Deserialize<JsonElement>(before)), JsonSerializerOptions.Web),
+                AfterFingerprint = LineupFingerprint.Of(saved.Lineup),
+            }, cancellationToken).ConfigureAwait(false);
+
+            return new RemoveFromChannelResult(target.Number, target.Name, removed, removedItems, minutes, padding > 0 ? padding : null, saved.TotalPrograms,
+                schedule?.Schedule is null
+                    ? "Taken out of the lineup; what came after moves up. undo_last_change reverts it."
+                    : "Taken out of the hand-edited lineup; saving the schedule will regenerate the lineup with them back. undo_last_change reverts it.");
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Which of the lineup's shows a name or id means, as a test on a program's show; null after adding the problem.
+    /// A title picks every show with that title, since the same show can come from more than one media source.
+    /// </summary>
+    private static Func<SearchHitParent, bool>? MatchShow(string query, SearchHitParent[] showsInLineup, List<string> problems)
+    {
+        var trimmed = query.Trim();
+        if (showsInLineup.Any(s => string.Equals(s.Uuid, trimmed, StringComparison.OrdinalIgnoreCase)))
+            return s => string.Equals(s.Uuid, trimmed, StringComparison.OrdinalIgnoreCase);
+
+        var titles = showsInLineup.Select(s => s.Title!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var title = NameMatch.Find(titles, t => t, trimmed);
+        if (title is null)
+        {
+            // People leave off the year Jellyfin and Plex add: "Bluey" for "Bluey (2018)".
+            var withoutYear = titles.Where(t => NameMatch.Find([t], WithoutYear, trimmed) is not null).ToArray();
+            if (withoutYear.Length > 1)
+            {
+                problems.Add($"'{query}' could mean {string.Join(" or ", withoutYear)}; give the full title");
+                return null;
+            }
+
+            title = withoutYear.FirstOrDefault();
+        }
+
+        if (title is null)
+        {
+            problems.Add($"No show '{query}' in the lineup" + (titles.Length == 0
+                ? " (it has no episodes)"
+                : $" (its shows: {string.Join(", ", titles.Order(StringComparer.OrdinalIgnoreCase).Take(30))}{(titles.Length > 30 ? ", ..." : "")})"));
+            return null;
+        }
+
+        return s => string.Equals(s.Title, title, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string WithoutYear(string title) => YearSuffix().Replace(title, "");
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\s*\(\d{4}\)\s*$")]
+    private static partial System.Text.RegularExpressions.Regex YearSuffix();
 
     [McpServerTool(Name = "undo_last_change", Title = "Undo the last change", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("""
