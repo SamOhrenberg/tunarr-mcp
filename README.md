@@ -25,10 +25,14 @@ behind its own OAuth 2.1 login.
 | `preview_schedule` | read | What a time-slot or random-slot schedule would air from now on, without saving it |
 | `set_channel_schedule` | write | Save a time-slot or random-slot schedule; Tunarr regenerates the lineup from it |
 | `add_to_channel` | write | Append specific episodes or movies to a channel's lineup |
-| `undo_last_change` | write | Put a channel back the way it was before the last change a tool made |
+| `create_custom_show` | write | Make a custom show (an ordered list of episodes or movies a schedule slot can play) |
+| `update_custom_show` | write | Rename a custom show, add or remove programs, or reorder it |
+| `undo_last_change` | write | Put a channel or custom show back the way it was before the last change a tool made |
 
-Every write snapshots the channel first, so `undo_last_change` can restore it exactly, schedule and lineup (the
-last 20 changes per channel). Undo refuses if the channel was edited some other way since, unless told to force it.
+Every write snapshots the channel or custom show first, so `undo_last_change` can restore it exactly: a channel's schedule
+and lineup, a custom show's name and programs (the last 20 changes of each). Undoing a custom show the tools created
+deletes it, unless a schedule plays it; there is no other delete. Undo refuses if the thing was edited some other way
+since, unless told to force it.
 
 ## How it works
 
@@ -76,7 +80,7 @@ variant for Docker secrets.
 | `Tunarr__BaseUrl` | `http://tunarr:8000/api/` | Tunarr's API |
 | `Tunarr__BasicAuthUser`, `Tunarr__BasicAuthPassword(File)` | unset | Only if Tunarr has basic auth turned on |
 | `Tools__Mode` | `read` | `read`, `write` or `all` |
-| `Tools__WritableChannels` | every channel | Comma-separated channel numbers or ids that write tools may change |
+| `Tools__WritableChannels` | every channel | Comma-separated channel numbers or ids that write tools may change. Custom shows aren't covered: in write mode any of them can be edited |
 | `Auth__Mode` | `Embedded` | `Embedded`, or `None` for LAN/local testing (also needs `Auth__AllowInsecureNone=true`) |
 | `Auth__AdminUser` | required | Admin username |
 | `Auth__AdminPasswordHash(File)`, `Auth__TotpSecret(File)` | required | Written by `setup` |

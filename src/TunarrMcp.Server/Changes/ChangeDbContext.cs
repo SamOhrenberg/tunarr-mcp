@@ -16,7 +16,10 @@ public sealed class ChangeDbContext(DbContextOptions<ChangeDbContext> options) :
         modelBuilder.Entity<ChannelChange>().HasIndex(c => c.ChannelId);
 }
 
-/// <summary>One write a tool made to a channel, with the channel as it was before.</summary>
+/// <summary>
+/// One write a tool made to a channel, with the channel as it was before; or to a custom show (see
+/// <see cref="CustomShowChanges"/>).
+/// </summary>
 public sealed class ChannelChange
 {
     public long Id { get; set; }

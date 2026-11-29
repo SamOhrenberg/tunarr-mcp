@@ -222,9 +222,63 @@ public sealed class TunarrClient(HttpClient http)
     public async Task<IReadOnlyList<CustomShow>> GetCustomShowsAsync(CancellationToken ct = default) =>
         await GetAsync<List<CustomShow>>("custom-shows", ct).ConfigureAwait(false);
 
-    /// <summary>GET /custom-shows/:id/programs: the custom show's programs, in order.</summary>
+    /// <summary>GET /custom-shows/:id. Null when there's no such custom show.</summary>
+    public Task<CustomShow?> GetCustomShowAsync(string customShowId, CancellationToken ct = default) =>
+        GetOrNotFoundAsync<CustomShow>($"custom-shows/{Uri.EscapeDataString(customShowId)}", ct);
+
+    /// <summary>
+    /// GET /custom-shows/:id/programs: the custom show's programs, in order. Empty, not 404, for an unknown id.
+    /// </summary>
     public async Task<IReadOnlyList<CustomShowItem>> GetCustomShowProgramsAsync(string customShowId, CancellationToken ct = default) =>
         await GetAsync<List<CustomShowItem>>($"custom-shows/{Uri.EscapeDataString(customShowId)}/programs", ct).ConfigureAwait(false);
+
+    /// <summary>POST /custom-shows: a new custom show holding these programs, in order. Durations are in ms.</summary>
+    public Task<CustomShow> CreateCustomShowAsync(string name, IReadOnlyList<CustomShowEntry> programs, CancellationToken ct = default) =>
+        PostAsync<JsonObject, CustomShow>("custom-shows", new JsonObject
+        {
+            ["name"] = name,
+            ["programs"] = CustomShowPrograms(programs),
+            // Required, though nullable: a show synced from a media server playlist would set them.
+            ["syncMediaSourceId"] = null,
+            ["syncMediaSourceType"] = null,
+            ["syncExternalPlaylistId"] = null,
+        }, ct);
+
+    /// <summary>
+    /// PUT /custom-shows/:id: renames it and replaces its programs. Sync stays off, since a synced show would
+    /// overwrite the programs from its playlist; the stream selection profile is sent back unchanged.
+    /// </summary>
+    public async Task UpdateCustomShowAsync(string customShowId, string name, IReadOnlyList<CustomShowEntry> programs,
+        string? streamSelectionProfileId, CancellationToken ct = default)
+    {
+        var path = $"custom-shows/{Uri.EscapeDataString(customShowId)}";
+        var body = new JsonObject
+        {
+            ["name"] = name,
+            ["programs"] = CustomShowPrograms(programs),
+            ["enableSync"] = false,
+        };
+        if (streamSelectionProfileId is not null)
+            body["streamSelectionProfileId"] = streamSelectionProfileId;
+
+        using var content = JsonContent.Create(body, options: JsonWrite);
+        using var response = await http.PutAsync(new Uri(path, UriKind.Relative), content, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, HttpMethod.Put, path, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>DELETE /custom-shows/:id. False when it was already gone.</summary>
+    public async Task<bool> DeleteCustomShowAsync(string customShowId, CancellationToken ct = default)
+    {
+        var path = $"custom-shows/{Uri.EscapeDataString(customShowId)}";
+        using var response = await http.DeleteAsync(new Uri(path, UriKind.Relative), ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return false;
+        await EnsureSuccessAsync(response, HttpMethod.Delete, path, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private static JsonArray CustomShowPrograms(IReadOnlyList<CustomShowEntry> programs) =>
+        new(programs.Select(p => (JsonNode)new JsonObject { ["type"] = "content", ["id"] = p.Id, ["duration"] = p.Duration }).ToArray());
 
     /// <summary>GET /filler-lists</summary>
     public async Task<IReadOnlyList<FillerList>> GetFillerListsAsync(CancellationToken ct = default) =>

@@ -48,4 +48,22 @@ public sealed class CustomShowTools(TunarrClient tunarr)
                 : $"No custom show '{customShow}'. Custom shows: " +
                   string.Join(", ", shows.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Select(s => s.Name)) + ".");
     }
+
+    /// <summary>The channels whose slot schedules have a slot playing this custom show, by number.</summary>
+    internal static async Task<IReadOnlyList<Channel>> ChannelsUsingAsync(TunarrClient tunarr, string customShowId, CancellationToken ct)
+    {
+        var channels = await tunarr.GetChannelsAsync(ct).ConfigureAwait(false);
+        var users = new List<Channel>();
+        await Parallel.ForEachAsync(channels, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (channel, token) =>
+        {
+            var schedule = await tunarr.GetChannelScheduleAsync(channel.Id, token).ConfigureAwait(false);
+            if (schedule?.Schedule?.Slots.Any(s => string.Equals(s.CustomShowId, customShowId, StringComparison.OrdinalIgnoreCase)) == true)
+            {
+                lock (users)
+                    users.Add(channel);
+            }
+        }).ConfigureAwait(false);
+
+        return [.. users.OrderBy(c => c.Number)];
+    }
 }

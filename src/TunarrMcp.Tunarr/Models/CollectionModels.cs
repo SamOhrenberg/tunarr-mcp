@@ -6,13 +6,20 @@ namespace TunarrMcp.Tunarr.Models;
 /// One entry of GET /custom-shows: a hand-picked, ordered list of programs. SchedulableContentCount leaves out
 /// items that can't air (no duration, or gone from the media server). TotalDuration is in ms.
 /// </summary>
-public sealed record CustomShow(string Id, string Name, int ContentCount, int? SchedulableContentCount, double TotalDuration);
+public sealed record CustomShow(string Id, string Name, int ContentCount, int? SchedulableContentCount, double TotalDuration)
+{
+    /// <summary>Which audio and subtitle tracks to prefer; sent back unchanged when the show is updated.</summary>
+    public string? StreamSelectionProfileId { get; init; }
+}
 
 /// <summary>
 /// One entry of GET /custom-shows/:id/programs. Id is the program's id; Index its 0-based place in the show;
 /// Duration in ms. Program wraps the program's details, as lineup pages do.
 /// </summary>
 public sealed record CustomShowItem(string Id, int Index, double Duration, LineupProgramEntry? Program);
+
+/// <summary>A program to save in a custom show: its id, and its duration in ms.</summary>
+public sealed record CustomShowEntry(string Id, double Duration);
 
 /// <summary>One entry of GET /filler-lists: short videos (bumpers, commercials) that fill gaps between programs.</summary>
 public sealed record FillerList(string Id, string Name, int ContentCount);

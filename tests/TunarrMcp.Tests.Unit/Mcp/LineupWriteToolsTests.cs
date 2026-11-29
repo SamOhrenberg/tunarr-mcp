@@ -176,7 +176,7 @@ public sealed class LineupWriteToolsTests(TestAppFactory factory) : IClassFixtur
         var text = Text(result);
         Assert.Contains("Not episodes or movies: show1", text, StringComparison.Ordinal);
         Assert.Contains("Can't be played", text, StringComparison.Ordinal);
-        Assert.Contains("Nothing was added.", text, StringComparison.Ordinal);
+        Assert.Contains("Nothing was changed.", text, StringComparison.Ordinal);
         Assert.Empty(Posts());
     }
 
