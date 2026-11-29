@@ -12,7 +12,18 @@ public sealed record ChannelScheduleView(
     string Programming,
     string? Note,
     ScheduleSettings? Settings,
-    IReadOnlyList<SlotView> Slots);
+    IReadOnlyList<SlotView> Slots)
+{
+    /// <summary>
+    /// Filler set on the channel itself (set_channel_filler changes it): played in the channel's flex time, whether
+    /// slots or a hand-built lineup program it. Left out when there is none.
+    /// </summary>
+    public IReadOnlyList<ChannelFillerView>? ChannelFiller { get; init; }
+}
+
+/// <param name="Weight">Its share against the channel's other filler lists.</param>
+/// <param name="CooldownMinutes">Minimum time before the channel plays from this list again.</param>
+public sealed record ChannelFillerView(string FillerListId, string Name, int Weight, double CooldownMinutes);
 
 /// <param name="Period">Time slots: day (slots repeat daily) or week.</param>
 /// <param name="PadMinutes">Program start times are rounded up to multiples of this.</param>
@@ -72,6 +83,13 @@ public sealed record FillerView(string FillerListId, string Name, IReadOnlyList<
 internal static class ScheduleShape
 {
     private static readonly string[] Days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+    /// <summary>A channel's own filler, named; null when it has none.</summary>
+    public static IReadOnlyList<ChannelFillerView>? ChannelFiller(IReadOnlyList<ChannelFiller>? filler, IReadOnlyDictionary<string, string> fillerNames) =>
+        filler is { Count: > 0 }
+            ? [.. filler.Select(f => new ChannelFillerView(f.Id, Name(f.Id, fillerNames), f.Weight,
+                Math.Round(f.CooldownSeconds / 60.0, 1)))]
+            : null;
 
     public static ChannelScheduleView From(Channel channel, ChannelScheduleResponse? response, IReadOnlyDictionary<string, string> fillerNames)
     {

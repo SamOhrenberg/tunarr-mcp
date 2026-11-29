@@ -39,7 +39,7 @@ public sealed record RemoveFromChannelResult(
 /// <param name="CustomShowId">The custom show's id, when the change was to a custom show.</param>
 /// <param name="Name">The channel's, custom show's or filler list's name.</param>
 /// <param name="Undone">The change that was reverted.</param>
-/// <param name="TotalItems">Items in the restored lineup, custom show or filler list; null when undo deleted it.</param>
+/// <param name="TotalItems">Items in the restored lineup, custom show or filler list (filler lists, for a channel's filler); null when undo deleted it.</param>
 /// <param name="MoreToUndo">Earlier changes on this channel, custom show or filler list that undo_last_change can still revert.</param>
 /// <param name="FillerListId">The filler list's id, when the change was to a filler list.</param>
 public sealed record UndoResult(
@@ -302,7 +302,7 @@ public sealed partial class LineupWriteTools(TunarrClient tunarr, ChangeLog chan
     [McpServerTool(Name = "undo_last_change", Title = "Undo the last change", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("""
         Reverts the most recent change a tool made: to a channel (its lineup exactly as it was, and its schedule if the
-        change saved one), to a custom show or filler list (its name and programs; one the tools created is deleted
+        change saved one, or its filler), to a custom show or filler list (its name and programs; one the tools created is deleted
         again), or, with none given, the latest change of any. Call again to step further back. Refuses if the thing
         was edited some other way since, unless force is set, because those edits would be lost too.
         """)]
@@ -332,6 +332,8 @@ public sealed partial class LineupWriteTools(TunarrClient tunarr, ChangeLog chan
                 return await UndoCustomShowChangeAsync(change, force, cancellationToken).ConfigureAwait(false);
             if (FillerListChanges.IsFillerListChange(change))
                 return await UndoFillerListChangeAsync(change, force, cancellationToken).ConfigureAwait(false);
+            if (ChannelFillerChanges.IsChannelFillerChange(change))
+                return await UndoChannelFillerChangeAsync(change, target, force, cancellationToken).ConfigureAwait(false);
             return await UndoChannelChangeAsync(change, target, force, cancellationToken).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -361,6 +363,30 @@ public sealed partial class LineupWriteTools(TunarrClient tunarr, ChangeLog chan
 
         return new UndoResult(channelNow.Number, null, channelNow.Name, change.Summary, change.MadeAt.ToLocal(clock),
             restored.TotalPrograms, await changes.CountUndoableAsync(change.ChannelId, ct).ConfigureAwait(false));
+    }
+
+    private async Task<UndoResult> UndoChannelFillerChangeAsync(ChannelChange change, Channel? target, bool force, CancellationToken ct)
+    {
+        var channelNow = target ?? await ChannelLookup.FindAsync(tunarr, change.ChannelId, ct).ConfigureAwait(false);
+        writable.EnsureWritable(channelNow);
+
+        var current = await ChannelFillerTools.ReadAsync(tunarr, change.ChannelId, ct).ConfigureAwait(false);
+        if (!force && ChannelFillerChanges.Fingerprint(current) != change.AfterFingerprint)
+            throw ChangedSince($"Channel {channelNow.Number} {channelNow.Name}'s filler", change);
+
+        // Filler lists deleted since can't go back on; Tunarr would refuse the whole set over them.
+        var state = JsonSerializer.Deserialize<ChannelFillerState>(change.Before, JsonSerializerOptions.Web)!;
+        var lists = (await tunarr.GetFillerListsAsync(ct).ConfigureAwait(false)).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+        var restored = state.Filler.Where(f => lists.Contains(f.Id)).ToArray();
+        await tunarr.SetChannelFillerAsync(change.ChannelId, restored, ct).ConfigureAwait(false);
+        await changes.MarkUndoneAsync(change.Id, ct).ConfigureAwait(false);
+
+        var dropped = state.Filler.Count - restored.Length;
+        return new UndoResult(channelNow.Number, null, channelNow.Name, change.Summary, change.MadeAt.ToLocal(clock), restored.Length,
+            await changes.CountUndoableAsync(change.ChannelId, ct).ConfigureAwait(false),
+            "Restored the channel's filler." + (dropped > 0
+                ? $" {dropped.ToString(CultureInfo.InvariantCulture)} of its filler lists have been deleted since, so they couldn't go back on."
+                : ""));
     }
 
     private async Task<UndoResult> UndoCustomShowChangeAsync(ChannelChange change, bool force, CancellationToken ct)
@@ -433,7 +459,8 @@ public sealed partial class LineupWriteTools(TunarrClient tunarr, ChangeLog chan
             if (users.Count > 0)
             {
                 throw new McpException(
-                    $"Undoing \"{change.Summary}\" deletes the filler list, but {string.Join(", ", users)} play it. " +
+                    $"Undoing \"{change.Summary}\" deletes the filler list, but {string.Join(", ", users)} " +
+                    $"{(users.Count == 1 ? "plays" : "play")} it. " +
                     "Take it off those channels first (or undo the schedule changes).");
             }
 

@@ -76,8 +76,8 @@ public sealed class FillerListWriteTools(TunarrClient tunarr, ChangeLog changes)
             }, cancellationToken).ConfigureAwait(false);
 
             return Result(list, items, summary, [],
-                "No channel plays it yet: set_channel_schedule can use it in a filler slot, or as filler around a slot's " +
-                "programs. undo_last_change with fillerList deletes it again.");
+                "No channel plays it yet: set_channel_filler puts it in a channel's flex time, and set_channel_schedule " +
+                "can use it in a filler slot or around a slot's programs. undo_last_change with fillerList deletes it again.");
         }, cancellationToken).ConfigureAwait(false);
     }
 

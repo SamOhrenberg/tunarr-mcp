@@ -278,6 +278,10 @@ public sealed class McpProtocolTests(TestAppFactory factory) : IClassFixture<Tes
                 "show":{"uuid":"s1","type":"show","title":"Scrubs","year":2001,"childCount":9,"genres":[]}}]},
              "rebuildEachCycle":false}
             """);
+        Stub("channels/c5", """
+            {"id":"c5","number":5,"name":"Sam-O-Rama","duration":0,"programCount":1,"startTime":0,"stealth":false,
+             "fillerCollections":[{"id":"f1","weight":100,"cooldownSeconds":1800}]}
+            """);
         await using var client = await ConnectAsync();
 
         var result = await client.CallToolAsync("get_channel_schedule", new Dictionary<string, object?> { ["channel"] = "5" }, cancellationToken: Ct);
@@ -290,6 +294,9 @@ public sealed class McpProtocolTests(TestAppFactory factory) : IClassFixture<Tes
         Assert.Equal(9, slot.GetProperty("exceptSeasons")[0].GetInt32());
         Assert.Equal("Toonami Filler", slot.GetProperty("filler")[0].GetProperty("name").GetString());
         Assert.Equal("58dbdd2b", slot.GetProperty("slotId").GetString());
+        var channelFiller = Assert.Single(json.RootElement.GetProperty("channelFiller").EnumerateArray());
+        Assert.Equal("Toonami Filler", channelFiller.GetProperty("name").GetString());
+        Assert.Equal(30, channelFiller.GetProperty("cooldownMinutes").GetDouble());
     }
 
     [Fact]

@@ -46,6 +46,61 @@ public sealed class TunarrClient(HttpClient http)
     public Task<Channel?> GetChannelAsync(string channelId, CancellationToken ct = default) =>
         GetOrNotFoundAsync<Channel>($"channels/{Uri.EscapeDataString(channelId)}", ct);
 
+    /// <summary>
+    /// Sets a channel's own filler to exactly these lists. POST /channels/bulk/fillers with mode replace does that
+    /// and touches nothing else, but needs at least one list. Clearing goes through PUT /channels/:id instead, which
+    /// saves the whole channel: it's sent back as read, without startTime (Tunarr would round it to the minute,
+    /// shifting the lineup) or onDemand (re-sending it resets on-demand state). Tunarr replaces subtitle preferences
+    /// and filler on every PUT, so the ones read go back too, and filler goes as an empty list.
+    /// </summary>
+    public async Task SetChannelFillerAsync(string channelId, IReadOnlyList<ChannelFiller> filler, CancellationToken ct = default)
+    {
+        if (filler.Count > 0)
+        {
+            await PostAsync<JsonObject, JsonObject>("channels/bulk/fillers", new JsonObject
+            {
+                ["channelIds"] = new JsonArray(channelId),
+                ["fillers"] = new JsonArray(filler.Select(f => (JsonNode)new JsonObject
+                {
+                    ["fillerShowId"] = f.Id,
+                    ["weight"] = f.Weight,
+                    ["cooldownSeconds"] = f.CooldownSeconds,
+                }).ToArray()),
+                ["mode"] = "replace",
+            }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var path = $"channels/{Uri.EscapeDataString(channelId)}";
+        using var read = await http.GetAsync(new Uri(path, UriKind.Relative), ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(read, HttpMethod.Get, path, ct).ConfigureAwait(false);
+        var channel = JsonNode.Parse(await read.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false)) as JsonObject
+            ?? throw new TunarrApiException(HttpMethod.Get, path, read.StatusCode, "The response isn't a channel.");
+
+        var body = new JsonObject();
+        foreach (var field in ChannelPutFields)
+        {
+            if (channel[field] is { } value)
+                body[field] = value.DeepClone();
+        }
+        body["fillerCollections"] = new JsonArray();
+
+        using var content = JsonContent.Create(body, options: JsonWrite);
+        using var response = await http.PutAsync(new Uri(path, UriKind.Relative), content, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, HttpMethod.Put, path, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What <see cref="SetChannelFillerAsync"/> sends back of a channel: the fields PUT /channels/:id requires, plus
+    /// the ones it would reset when left out. Anything else left out is kept as it is.
+    /// </summary>
+    private static readonly string[] ChannelPutFields =
+    [
+        "id", "number", "name", "duration", "groupTitle", "icon", "offline", "stealth", "streamMode", "transcodeConfigId",
+        "subtitlesEnabled", "disableFillerOverlay", "guideMinimumDuration", "subtitlePreferences",
+        "useEtvNext", // defaults to false when left out
+    ];
+
     /// <summary>GET /channels/:id/schedule. Null when the channel has no slot schedule.</summary>
     public Task<ChannelScheduleResponse?> GetChannelScheduleAsync(string channelId, CancellationToken ct = default) =>
         GetOptionalAsync<ChannelScheduleResponse>($"channels/{Uri.EscapeDataString(channelId)}/schedule", ct);

@@ -304,7 +304,7 @@ public sealed class FillerListWriteToolsTests(TestAppFactory factory) : IClassFi
         var refused = await Undo(client, new() { ["force"] = true });
 
         Assert.True(refused.IsError);
-        Assert.Contains("but 2 Animation Station Jr. (channel filler) play it", refused.Text, StringComparison.Ordinal);
+        Assert.Contains("but 2 Animation Station Jr. (channel filler) plays it", refused.Text, StringComparison.Ordinal);
         Assert.True(_lists.ContainsKey("new1"));
     }
 }

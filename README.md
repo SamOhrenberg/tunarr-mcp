@@ -20,7 +20,7 @@ behind its own OAuth 2.1 login.
 | `list_collections` | read | Custom shows, filler lists and smart collections, with their ids |
 | `get_custom_show` | read | The programs in a custom show, in order |
 | `get_filler_list` | read | The programs in a filler list, and which channels play it |
-| `get_channel_schedule` | read | A channel's time-slot or random-slot schedule in plain terms |
+| `get_channel_schedule` | read | A channel's time-slot or random-slot schedule in plain terms, and its own filler |
 | `get_channel_lineup` | read | The programs a channel plays, in order, a page at a time |
 | `get_guide` | read | What's on, with clock times, for one channel or all of them; can search for a show ("when is Bluey on next?") and reaches days ahead |
 | `preview_schedule` | read | What a time-slot or random-slot schedule would air from now on, without saving it |
@@ -31,7 +31,8 @@ behind its own OAuth 2.1 login.
 | `update_custom_show` | write | Rename a custom show, add or remove programs, or reorder it |
 | `create_filler_list` | write | Make a filler list (bumpers, promos or commercials a schedule plays between programs) |
 | `update_filler_list` | write | Rename a filler list, or add or remove programs |
-| `undo_last_change` | write | Put a channel, custom show or filler list back the way it was before the last change a tool made |
+| `set_channel_filler` | write | Choose which filler lists a channel plays in its flex time, with weights and cooldowns |
+| `undo_last_change` | write | Put a channel (its lineup, schedule or filler), custom show or filler list back the way it was before the last change a tool made |
 
 Every write snapshots the channel, custom show or filler list first, so `undo_last_change` can restore it exactly: a
 channel's schedule and lineup, a custom show's or filler list's name and programs (the last 20 changes of each). Undoing

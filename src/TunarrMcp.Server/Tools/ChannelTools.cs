@@ -29,8 +29,9 @@ public sealed class ChannelTools(TunarrClient tunarr)
     [Description("""
         A channel's slot schedule in plain terms: for time slots, what plays at which time of day (or week); for
         random slots, each slot's weight, length and cooldown. Each slot names what it plays (show, custom show,
-        smart collection, filler, flex or another channel), its order, season filters and filler. Channels
-        programmed by hand have no slots; use get_channel_lineup for those.
+        smart collection, filler, flex or another channel), its order, season filters and filler. Also the
+        channel's own filler (channelFiller), which plays in its flex time either way. Channels programmed by hand
+        have no slots; use get_channel_lineup for those.
         """)]
     public async Task<ChannelScheduleView> GetChannelSchedule(
         [Description("Channel number, name or id.")] string channel,
@@ -39,11 +40,15 @@ public sealed class ChannelTools(TunarrClient tunarr)
         var found = await ChannelLookup.FindAsync(tunarr, channel, cancellationToken).ConfigureAwait(false);
 
         var schedule = tunarr.GetChannelScheduleAsync(found.Id, cancellationToken);
+        var details = tunarr.GetChannelAsync(found.Id, cancellationToken);
         var fillerLists = tunarr.GetFillerListsAsync(cancellationToken);
-        await Task.WhenAll(schedule, fillerLists).ConfigureAwait(false);
+        await Task.WhenAll(schedule, details, fillerLists).ConfigureAwait(false);
 
-        return ScheduleShape.From(found, await schedule.ConfigureAwait(false),
-            (await fillerLists.ConfigureAwait(false)).ToDictionary(f => f.Id, f => f.Name));
+        var names = (await fillerLists.ConfigureAwait(false)).ToDictionary(f => f.Id, f => f.Name);
+        return ScheduleShape.From(found, await schedule.ConfigureAwait(false), names) with
+        {
+            ChannelFiller = ScheduleShape.ChannelFiller((await details.ConfigureAwait(false))?.FillerCollections, names),
+        };
     }
 
     [McpServerTool(Name = "get_channel_lineup", Title = "Get a channel's lineup", ReadOnly = true, Idempotent = true, OpenWorld = false)]
