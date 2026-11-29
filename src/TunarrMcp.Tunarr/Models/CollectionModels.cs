@@ -8,6 +8,12 @@ namespace TunarrMcp.Tunarr.Models;
 /// </summary>
 public sealed record CustomShow(string Id, string Name, int ContentCount, int? SchedulableContentCount, double TotalDuration);
 
+/// <summary>
+/// One entry of GET /custom-shows/:id/programs. Id is the program's id; Index its 0-based place in the show;
+/// Duration in ms. Program wraps the program's details, as lineup pages do.
+/// </summary>
+public sealed record CustomShowItem(string Id, int Index, double Duration, LineupProgramEntry? Program);
+
 /// <summary>One entry of GET /filler-lists: short videos (bumpers, commercials) that fill gaps between programs.</summary>
 public sealed record FillerList(string Id, string Name, int ContentCount);
 

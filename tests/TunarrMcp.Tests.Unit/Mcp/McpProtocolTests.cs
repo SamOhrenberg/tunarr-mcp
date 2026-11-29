@@ -130,6 +130,45 @@ public sealed class McpProtocolTests(TestAppFactory factory) : IClassFixture<Tes
         Assert.Contains("Sources: Jellyfin.", ToolText(result), StringComparison.Ordinal);
     }
 
+    private const string CustomShows = """
+        [{"id":"cs1","name":"Animation Station Jr. Movies","contentCount":1,"schedulableContentCount":1,"totalDuration":5185222},
+         {"id":"cs2","name":"TRCPD Movies","contentCount":0,"schedulableContentCount":0,"totalDuration":0}]
+        """;
+
+    [Fact]
+    public async Task Get_custom_show_finds_it_by_a_loose_name_and_lists_its_programs()
+    {
+        Stub("custom-shows", CustomShows);
+        Stub("custom-shows/cs1/programs", """
+            [{"type":"custom","id":"m1","customShowId":"cs1","index":0,"duration":5185222,
+              "program":{"type":"content","id":"m1","duration":5185222,
+                "program":{"uuid":"m1","type":"movie","title":"My Neighbor Totoro","year":1988,"state":"ok"}}}]
+            """);
+        await using var client = await ConnectAsync();
+
+        var result = await client.CallToolAsync("get_custom_show", new Dictionary<string, object?> { ["customShow"] = "animation station jr movies" },
+            cancellationToken: Ct);
+
+        Assert.NotEqual(true, result.IsError);
+        using var json = JsonDocument.Parse(ToolText(result));
+        Assert.Equal("cs1", json.RootElement.GetProperty("id").GetString());
+        var program = json.RootElement.GetProperty("programs")[0];
+        Assert.Equal("My Neighbor Totoro", program.GetProperty("title").GetString());
+        Assert.Equal(1988, program.GetProperty("year").GetInt32());
+    }
+
+    [Fact]
+    public async Task Unknown_custom_show_lists_the_real_ones()
+    {
+        Stub("custom-shows", CustomShows);
+        await using var client = await ConnectAsync();
+
+        var result = await client.CallToolAsync("get_custom_show", new Dictionary<string, object?> { ["customShow"] = "Pixar" }, cancellationToken: Ct);
+
+        Assert.True(result.IsError);
+        Assert.Contains("Custom shows: Animation Station Jr. Movies, TRCPD Movies.", ToolText(result), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Get_show_lists_the_episodes_of_a_season()
     {

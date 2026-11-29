@@ -78,7 +78,7 @@ public sealed class LibraryTools(TunarrClient tunarr)
     [Description("""
         Tunarr's collections, with ids for schedule slots: custom shows (hand-picked, ordered lists of programs; the
         way to put movies in a slot), filler lists (bumpers and commercials played between programs or in gaps) and
-        smart collections (saved library searches).
+        smart collections (saved library searches). get_custom_show lists what a custom show holds.
         """)]
     public async Task<CollectionList> ListCollections(CancellationToken cancellationToken)
     {

@@ -222,6 +222,10 @@ public sealed class TunarrClient(HttpClient http)
     public async Task<IReadOnlyList<CustomShow>> GetCustomShowsAsync(CancellationToken ct = default) =>
         await GetAsync<List<CustomShow>>("custom-shows", ct).ConfigureAwait(false);
 
+    /// <summary>GET /custom-shows/:id/programs: the custom show's programs, in order.</summary>
+    public async Task<IReadOnlyList<CustomShowItem>> GetCustomShowProgramsAsync(string customShowId, CancellationToken ct = default) =>
+        await GetAsync<List<CustomShowItem>>($"custom-shows/{Uri.EscapeDataString(customShowId)}/programs", ct).ConfigureAwait(false);
+
     /// <summary>GET /filler-lists</summary>
     public async Task<IReadOnlyList<FillerList>> GetFillerListsAsync(CancellationToken ct = default) =>
         await GetAsync<List<FillerList>>("filler-lists", ct).ConfigureAwait(false);

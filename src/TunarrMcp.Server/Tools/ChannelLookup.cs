@@ -26,24 +26,6 @@ internal static class ChannelLookup
             ?? (int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
                 ? channels.FirstOrDefault(c => c.Number == number)
                 : null)
-            ?? channels.FirstOrDefault(c => string.Equals(c.Name.Trim(), trimmed, StringComparison.OrdinalIgnoreCase))
-            ?? LooseMatch(channels, trimmed);
+            ?? NameMatch.Find(channels, c => c.Name, trimmed);
     }
-
-    /// <summary>
-    /// People drop punctuation and spacing: "animation station jr" for "Animation Station Jr.", "sam o rama" for
-    /// "Sam-O-Rama". Only letters and digits are compared, and only a single match counts.
-    /// </summary>
-    private static Channel? LooseMatch(IReadOnlyList<Channel> channels, string channel)
-    {
-        var wanted = LettersAndDigits(channel);
-        if (wanted.Length == 0)
-            return null;
-
-        var matches = channels.Where(c => LettersAndDigits(c.Name) == wanted).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
-    }
-
-    private static string LettersAndDigits(string text) =>
-        string.Concat(text.Where(char.IsLetterOrDigit)).ToUpperInvariant();
 }
