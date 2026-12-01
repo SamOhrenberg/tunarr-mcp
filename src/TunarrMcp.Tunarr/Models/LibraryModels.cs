@@ -6,7 +6,20 @@ namespace TunarrMcp.Tunarr.Models;
 public sealed record MediaSource(string Id, string Name, string Type, IReadOnlyList<MediaLibrary> Libraries);
 
 /// <summary>MediaType is movies, shows, music_videos, other_videos or tracks.</summary>
-public sealed record MediaLibrary(string Id, string Name, string MediaType, bool Enabled);
+public sealed record MediaLibrary(string Id, string Name, string MediaType, bool Enabled)
+{
+    /// <summary>When the last scan finished, in epoch ms; null if it was never scanned.</summary>
+    public long? LastScannedAt { get; init; }
+
+    /// <summary>Set (epoch ms) while the media server no longer reports this library. Tunarr won't scan it then.</summary>
+    public long? UnavailableSince { get; init; }
+}
+
+/// <summary>
+/// GET /media-sources/:id/:libraryId/status. State is not_scanning, queued or in_progress; StartedAt (epoch ms) and
+/// PercentComplete are set while in progress.
+/// </summary>
+public sealed record ScanProgress(string State, long? StartedAt, double? PercentComplete);
 
 /// <summary>What a library search asks for. The client turns this into Tunarr's search request body.</summary>
 /// <param name="Query">Words to match in titles. Empty browses everything that matches the filters.</param>

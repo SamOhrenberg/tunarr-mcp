@@ -34,6 +34,19 @@ public sealed class TunarrClient(HttpClient http)
     public async Task<IReadOnlyList<TunarrTask>> GetTasksAsync(CancellationToken ct = default) =>
         await GetAsync<List<TunarrTask>>("tasks", ct).ConfigureAwait(false);
 
+    /// <summary>
+    /// POST /tasks/:id/run?background=true: Tunarr starts the task and answers 202 straight away. A task that takes
+    /// arguments rejects a run without them, so <paramref name="args"/> are sent when given (the ones its schedule
+    /// uses) and no body otherwise, as tasks without arguments require.
+    /// </summary>
+    public async Task RunTaskAsync(string taskId, JsonNode? args, CancellationToken ct = default)
+    {
+        var path = $"tasks/{Uri.EscapeDataString(taskId)}/run?background=true";
+        using var content = args is null ? null : JsonContent.Create(args, options: JsonWrite);
+        using var response = await http.PostAsync(new Uri(path, UriKind.Relative), content, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, HttpMethod.Post, path, ct).ConfigureAwait(false);
+    }
+
     /// <summary>GET /guide/status</summary>
     public Task<GuideStatus> GetGuideStatusAsync(CancellationToken ct = default) =>
         GetAsync<GuideStatus>("guide/status", ct);
@@ -252,6 +265,34 @@ public sealed class TunarrClient(HttpClient http)
     /// <summary>GET /media-sources</summary>
     public async Task<IReadOnlyList<MediaSource>> GetMediaSourcesAsync(CancellationToken ct = default) =>
         await GetAsync<List<MediaSource>>("media-sources", ct).ConfigureAwait(false);
+
+    /// <summary>GET /media-sources/:id/:libraryId/status: whether a scan of the library is queued or running.</summary>
+    public Task<ScanProgress?> GetLibraryScanAsync(string mediaSourceId, string libraryId, CancellationToken ct = default) =>
+        GetOrNotFoundAsync<ScanProgress>($"media-sources/{Uri.EscapeDataString(mediaSourceId)}/{Uri.EscapeDataString(libraryId)}/status", ct);
+
+    /// <summary>
+    /// POST /media-sources/:id/libraries/:libraryId/scan: queues a scan and answers 202. A normal scan skips items
+    /// the media server reports unchanged; <paramref name="full"/> (forceScan) re-reads every one. Tunarr also answers
+    /// 202 when it doesn't queue the scan (one is already running, or the library is unavailable), so check first.
+    /// </summary>
+    public async Task ScanLibraryAsync(string mediaSourceId, string libraryId, bool full, CancellationToken ct = default)
+    {
+        var path = $"media-sources/{Uri.EscapeDataString(mediaSourceId)}/libraries/{Uri.EscapeDataString(libraryId)}/scan" +
+                   (full ? "?forceScan=true" : "");
+        using var response = await http.PostAsync(new Uri(path, UriKind.Relative), content: null, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, HttpMethod.Post, path, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// POST /media-sources/:id/scan: queues a scan of the source's enabled libraries. Local sources can only be scanned
+    /// this way, as a whole.
+    /// </summary>
+    public async Task ScanMediaSourceAsync(string mediaSourceId, bool full, CancellationToken ct = default)
+    {
+        var path = $"media-sources/{Uri.EscapeDataString(mediaSourceId)}/scan" + (full ? "?forceScan=true" : "");
+        using var response = await http.PostAsync(new Uri(path, UriKind.Relative), content: null, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, HttpMethod.Post, path, ct).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// POST /programs/search (read-only). Text queries match titles only and rank by relevance: Tunarr's defaults

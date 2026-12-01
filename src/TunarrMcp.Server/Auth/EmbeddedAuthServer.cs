@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Server;
@@ -60,6 +61,9 @@ internal static class EmbeddedAuthServer
 
         services.AddClientRegistration();
         services.AddMcpResourceProtection();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<TokenPruning>();
+        services.AddHostedService(sp => sp.GetRequiredService<TokenPruning>());
 
         // Issuer, resource and keys come from validated options, so they're applied here rather than above.
         services.AddSingleton<IConfigureOptions<OpenIddictServerOptions>, ConfigureServer>();

@@ -18,6 +18,7 @@ behind its own OAuth 2.1 login.
 | `search_library` | read | Find shows, movies, episodes or filler videos (bumpers, promos) by title, genre or media source |
 | `get_show` | read | A show's seasons, or one season's episodes with their ids, for picking specific episodes |
 | `list_collections` | read | Custom shows, filler lists and smart collections, with their ids |
+| `list_libraries` | read | Each media server's libraries, when they were last scanned, and any scan queued or running |
 | `get_custom_show` | read | The programs in a custom show, in order |
 | `get_filler_list` | read | The programs in a filler list, and which channels play it |
 | `get_channel_schedule` | read | A channel's time-slot or random-slot schedule in plain terms, and its own filler |
@@ -32,6 +33,8 @@ behind its own OAuth 2.1 login.
 | `create_filler_list` | write | Make a filler list (bumpers, promos or commercials a schedule plays between programs) |
 | `update_filler_list` | write | Rename a filler list, or add or remove programs |
 | `set_channel_filler` | write | Choose which filler lists a channel plays in its flex time, with weights and cooldowns |
+| `scan_library` | write | Scan one library, one media server or all of them now, to pick up new programs (never changes a channel) |
+| `run_task` | write | Run one of Tunarr's background tasks now, such as rebuilding the guide or a backup |
 | `undo_last_change` | write | Put a channel (its lineup, schedule or filler), custom show or filler list back the way it was before the last change a tool made |
 
 Every write snapshots the channel, custom show or filler list first, so `undo_last_change` can restore it exactly: a
@@ -44,7 +47,7 @@ refuses if the thing was edited some other way since, unless told to force it.
 - **Embedded OAuth server.** One admin account: password plus a TOTP code from your authenticator app. Clients register
   themselves through [client ID metadata documents](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)
   (what Claude uses) or dynamic client registration, but only with allowed redirect URIs (Claude's, by default), and
-  every connection still needs your login and consent.
+  every connection still needs your login and consent. Spent tokens are pruned from its database after 14 days.
 - **Read-only by default.** `Tools__Mode=read` registers read tools only; write and destructive tools have to be turned on.
 - **Hardened container.** Non-root, no shell, read-only root filesystem, ~80 MB, multi-arch (amd64, arm64).
 
